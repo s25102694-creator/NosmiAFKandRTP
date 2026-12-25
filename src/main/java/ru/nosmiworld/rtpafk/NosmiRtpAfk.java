@@ -32,21 +32,15 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
     public void onEnable() {
         saveDefaultConfig();
         initConfigDefaults();
-
-        if (!setupEconomy()) {
-            getLogger().severe("Vault или плагин на экономику не найден! Отключаю плагин.");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
+        setupEconomy();
         loadZone();
+
         getServer().getPluginManager().registerEvents(this, this);
         Objects.requireNonNull(getCommand("afkbassein")).setExecutor(this);
         Objects.requireNonNull(getCommand("afkbassein")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("rtp")).setExecutor(this);
         Objects.requireNonNull(getCommand("rtp")).setTabCompleter(this);
 
-        // Таймер каждые 5 секунд (100 тиков)
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             if (!hasZone || afkWorld == null) return;
             World w = Bukkit.getWorld(afkWorld);
@@ -206,6 +200,8 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
         }
 
         if (command.getName().equalsIgnoreCase("rtp")) {
+            if (econ == null) setupEconomy();
+
             long now = System.currentTimeMillis();
             int cd = getConfig().getInt("rtp.cooldown-seconds", 15);
             if (!p.hasPermission("nosmi.rtp.bypass") && rtpCooldown.containsKey(p.getUniqueId())) {
@@ -237,6 +233,10 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
                     p.sendMessage(color("&6[РТП] &fВы телепортированы (Ближняя): &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
                 }
                 case "far" -> {
+                    if (econ == null) {
+                        p.sendMessage(color("&c[РТП] Экономика Vault не подключена на сервере!"));
+                        return true;
+                    }
                     double cost = getConfig().getDouble("rtp.far.cost", 250000.0);
                     if (!econ.has(p, cost)) {
                         p.sendMessage(color("&c[РТП] Недостаточно средств! Дальняя телепортация стоит &e250,000$&c."));
@@ -254,6 +254,10 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
                     p.sendMessage(color("&6[РТП] &fВы телепортированы (Дальняя) за &e250,000$&f: &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
                 }
                 case "player" -> {
+                    if (econ == null) {
+                        p.sendMessage(color("&c[РТП] Экономика Vault не подключена на сервере!"));
+                        return true;
+                    }
                     double cost = getConfig().getDouble("rtp.player.cost", 250000.0);
                     if (!econ.has(p, cost)) {
                         p.sendMessage(color("&c[РТП] Недостаточно средств! Телепортация к игроку стоит &e250,000$&c."));
