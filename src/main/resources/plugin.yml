@@ -2,7 +2,7 @@ name: NosmiRtpAfk
 version: 1.0
 main: ru.nosmiworld.rtpafk.NosmiRtpAfk
 api-version: '1.21'
-depend: [Vault]
+softdepend: [Vault, Essentials]
 commands:
   afkbassein:
     description: Управление АФК-бассейном
