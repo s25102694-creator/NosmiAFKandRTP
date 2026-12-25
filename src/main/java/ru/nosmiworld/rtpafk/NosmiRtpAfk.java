@@ -8,7 +8,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.RegisteredServiceProvider;
@@ -27,6 +29,7 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
     private String afkWorld;
     private int minX, minY, minZ, maxX, maxY, maxZ;
     private boolean hasZone = false;
+    private final String GUI_TITLE = color("&8&lВыбор телепортации (РТП)");
 
     @Override
     public void onEnable() {
@@ -108,6 +111,75 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
         hasZone = true;
     }
 
+    private void openRtpMenu(Player p) {
+        Inventory inv = Bukkit.createInventory(null, 54, GUI_TITLE);
+
+        ItemStack glass = new ItemStack(Material.BLACK_STAINED_GLASS_PANE);
+        ItemMeta gm = glass.getItemMeta();
+        if (gm != null) {
+            gm.setDisplayName(" ");
+            glass.setItemMeta(gm);
+        }
+        for (int i = 0; i < 54; i++) inv.setItem(i, glass);
+
+        // Карточка 1: Ближняя (слоты 9..11, 18..20, 27..29 -> CMD 1001..1009)
+        int[] nearSlots = {9, 10, 11, 18, 19, 20, 27, 28, 29};
+        for (int i = 0; i < 9; i++) {
+            inv.setItem(nearSlots[i], createCardPiece(1001 + i, "&a&lБЛИЖНЯЯ ТЕЛЕПОРТАЦИЯ",
+                    List.of("&7Радиус: &fдо 1,000 блоков", "&7Цена: &aБесплатно", "", "&eНажмите, чтобы телепортироваться!")));
+        }
+
+        // Карточка 2: Дальняя (слоты 12..14, 21..23, 30..32 -> CMD 1010..1018)
+        int[] farSlots = {12, 13, 14, 21, 22, 23, 30, 31, 32};
+        for (int i = 0; i < 9; i++) {
+            inv.setItem(farSlots[i], createCardPiece(1010 + i, "&5&lДАЛЬНЯЯ ТЕЛЕПОРТАЦИЯ",
+                    List.of("&7Радиус: &fдо 3,500 блоков", "&7Цена: &6250,000$", "", "&eНажмите, чтобы телепортироваться!")));
+        }
+
+        // Карточка 3: Рядом с игроком (слоты 15..17, 24..26, 33..35 -> CMD 1019..1027)
+        int[] playerSlots = {15, 16, 17, 24, 25, 26, 33, 34, 35};
+        for (int i = 0; i < 9; i++) {
+            inv.setItem(playerSlots[i], createCardPiece(1019 + i, "&6&lРЯДОМ С ИГРОКОМ",
+                    List.of("&7Дистанция: &f30–80 блоков от игрока", "&7Цена: &6250,000$", "", "&eНажмите, чтобы телепортироваться!")));
+        }
+
+        p.openInventory(inv);
+    }
+
+    private ItemStack createCardPiece(int cmd, String name, List<String> lore) {
+        ItemStack item = new ItemStack(Material.PAPER);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setCustomModelData(cmd);
+            meta.setDisplayName(color(name));
+            List<String> coloredLore = new ArrayList<>();
+            for (String line : lore) coloredLore.add(color(line));
+            meta.setLore(coloredLore);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    @EventHandler
+    public void onMenuClick(InventoryClickEvent e) {
+        if (!e.getView().getTitle().equals(GUI_TITLE)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        ItemStack clicked = e.getCurrentItem();
+        if (clicked == null || clicked.getType() != Material.PAPER || !clicked.hasItemMeta()) return;
+        ItemMeta meta = clicked.getItemMeta();
+        if (!meta.hasCustomModelData()) return;
+
+        int cmd = meta.getCustomModelData();
+        p.closeInventory();
+        if (cmd >= 1001 && cmd <= 1009) {
+            executeRtp(p, "near");
+        } else if (cmd >= 1010 && cmd <= 1018) {
+            executeRtp(p, "far");
+        } else if (cmd >= 1019 && cmd <= 1027) {
+            executeRtp(p, "player");
+        }
+    }
     private ItemStack getWand() {
         ItemStack wand = new ItemStack(Material.BLAZE_ROD);
         ItemMeta meta = wand.getItemMeta();
@@ -200,102 +272,103 @@ public class NosmiRtpAfk extends JavaPlugin implements CommandExecutor, TabCompl
         }
 
         if (command.getName().equalsIgnoreCase("rtp")) {
-            if (econ == null) setupEconomy();
-
-            long now = System.currentTimeMillis();
-            int cd = getConfig().getInt("rtp.cooldown-seconds", 15);
-            if (!p.hasPermission("nosmi.rtp.bypass") && rtpCooldown.containsKey(p.getUniqueId())) {
-                long left = (rtpCooldown.get(p.getUniqueId()) - now) / 1000;
-                if (left > 0) {
-                    p.sendMessage(color("&c[РТП] Подождите ещё &e" + left + " сек. &cперед следующей телепортацией!"));
-                    return true;
-                }
-            }
-
-            World targetWorld = Bukkit.getWorld(getConfig().getString("rtp.world", "world"));
-            if (targetWorld == null) {
-                p.sendMessage(color("&c[РТП] Мир выживания не найден!"));
+            if (args.length == 0) {
+                openRtpMenu(p);
                 return true;
             }
-
-            String mode = args.length == 0 ? "near" : args[0].toLowerCase();
-
-            switch (mode) {
-                case "near", "default" -> {
-                    int radius = getConfig().getInt("rtp.near.max-radius", 1000);
-                    Location safe = findSafeLocation(targetWorld, 0, 0, 100, radius);
-                    if (safe == null) {
-                        p.sendMessage(color("&c[РТП] Не удалось найти безопасное место, попробуйте ещё раз."));
-                        return true;
-                    }
-                    p.teleport(safe);
-                    rtpCooldown.put(p.getUniqueId(), now + cd * 1000L);
-                    p.sendMessage(color("&6[РТП] &fВы телепортированы (Ближняя): &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
-                }
-                case "far" -> {
-                    if (econ == null) {
-                        p.sendMessage(color("&c[РТП] Экономика Vault не подключена на сервере!"));
-                        return true;
-                    }
-                    double cost = getConfig().getDouble("rtp.far.cost", 250000.0);
-                    if (!econ.has(p, cost)) {
-                        p.sendMessage(color("&c[РТП] Недостаточно средств! Дальняя телепортация стоит &e250,000$&c."));
-                        return true;
-                    }
-                    int radius = getConfig().getInt("rtp.far.max-radius", 3500);
-                    Location safe = findSafeLocation(targetWorld, 0, 0, 1500, radius);
-                    if (safe == null) {
-                        p.sendMessage(color("&c[РТП] Не удалось найти безопасное место, деньги не списаны."));
-                        return true;
-                    }
-                    econ.withdrawPlayer(p, cost);
-                    p.teleport(safe);
-                    rtpCooldown.put(p.getUniqueId(), now + cd * 1000L);
-                    p.sendMessage(color("&6[РТП] &fВы телепортированы (Дальняя) за &e250,000$&f: &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
-                }
-                case "player" -> {
-                    if (econ == null) {
-                        p.sendMessage(color("&c[РТП] Экономика Vault не подключена на сервере!"));
-                        return true;
-                    }
-                    double cost = getConfig().getDouble("rtp.player.cost", 250000.0);
-                    if (!econ.has(p, cost)) {
-                        p.sendMessage(color("&c[РТП] Недостаточно средств! Телепортация к игроку стоит &e250,000$&c."));
-                        return true;
-                    }
-                    List<Player> candidates = new ArrayList<>();
-                    for (Player online : targetWorld.getPlayers()) {
-                        if (!online.equals(p) && online.getGameMode() == GameMode.SURVIVAL) {
-                            candidates.add(online);
-                        }
-                    }
-                    if (candidates.isEmpty()) {
-                        p.sendMessage(color("&c[РТП] В мире выживания сейчас нет подходящих игроков!"));
-                        return true;
-                    }
-                    Player target = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
-                    int minOff = getConfig().getInt("rtp.player.min-offset", 30);
-                    int maxOff = getConfig().getInt("rtp.player.max-offset", 80);
-                    Location safe = findSafeLocation(targetWorld, target.getLocation().getBlockX(), target.getLocation().getBlockZ(), minOff, maxOff);
-                    if (safe == null) {
-                        p.sendMessage(color("&c[РТП] Не удалось подобрать безопасную точку рядом с игроком, деньги не списаны."));
-                        return true;
-                    }
-                    econ.withdrawPlayer(p, cost);
-                    p.teleport(safe);
-                    rtpCooldown.put(p.getUniqueId(), now + cd * 1000L);
-                    p.sendMessage(color("&6[РТП] &fВы телепортированы рядом с игроком за &e250,000$&f: &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
-                }
-                default -> {
-                    p.sendMessage(color("&6&lМеню РТП:"));
-                    p.sendMessage(color("&e/rtp &7— Ближняя телепортация (Бесплатно, до 1000 блоков)"));
-                    p.sendMessage(color("&e/rtp far &7— Дальняя телепортация (250,000$, до 3500 блоков)"));
-                    p.sendMessage(color("&e/rtp player &7— Рядом с игроком (250,000$)"));
-                }
-            }
+            executeRtp(p, args[0].toLowerCase());
             return true;
         }
         return true;
+    }
+
+    private void executeRtp(Player p, String mode) {
+        if (econ == null) setupEconomy();
+
+        long now = System.currentTimeMillis();
+        int cd = getConfig().getInt("rtp.cooldown-seconds", 15);
+        if (!p.hasPermission("nosmi.rtp.bypass") && rtpCooldown.containsKey(p.getUniqueId())) {
+            long left = (rtpCooldown.get(p.getUniqueId()) - now) / 1000;
+            if (left > 0) {
+                p.sendMessage(color("&c[РТП] Подождите ещё &e" + left + " сек. &cперед следующей телепортацией!"));
+                return;
+            }
+        }
+
+        World targetWorld = Bukkit.getWorld(getConfig().getString("rtp.world", "world"));
+        if (targetWorld == null) {
+            p.sendMessage(color("&c[РТП] Мир выживания не найден!"));
+            return;
+        }
+
+        switch (mode) {
+            case "near", "default" -> {
+                int radius = getConfig().getInt("rtp.near.max-radius", 1000);
+                Location safe = findSafeLocation(targetWorld, 0, 0, 100, radius);
+                if (safe == null) {
+                    p.sendMessage(color("&c[РТП] Не удалось найти безопасное место, попробуйте ещё раз."));
+                    return;
+                }
+                p.teleport(safe);
+                rtpCooldown.put(p.getUniqueId(), now + cd * 1000L);
+                p.sendMessage(color("&6[РТП] &fВы телепортированы (Ближняя): &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
+            }
+            case "far" -> {
+                if (econ == null) {
+                    p.sendMessage(color("&c[РТП] Экономика Vault не подключена на сервере!"));
+                    return;
+                }
+                double cost = getConfig().getDouble("rtp.far.cost", 250000.0);
+                if (!econ.has(p, cost)) {
+                    p.sendMessage(color("&c[РТП] Недостаточно средств! Дальняя телепортация стоит &e250,000$&c."));
+                    return;
+                }
+                int radius = getConfig().getInt("rtp.far.max-radius", 3500);
+                Location safe = findSafeLocation(targetWorld, 0, 0, 1500, radius);
+                if (safe == null) {
+                    p.sendMessage(color("&c[РТП] Не удалось найти безопасное место, деньги не списаны."));
+                    return;
+                }
+                econ.withdrawPlayer(p, cost);
+                p.teleport(safe);
+                rtpCooldown.put(p.getUniqueId(), now + cd * 1000L);
+                p.sendMessage(color("&6[РТП] &fВы телепортированы (Дальняя) за &e250,000$&f: &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
+            }
+            case "player" -> {
+                if (econ == null) {
+                    p.sendMessage(color("&c[РТП] Экономика Vault не подключена на сервере!"));
+                    return;
+                }
+                double cost = getConfig().getDouble("rtp.player.cost", 250000.0);
+                if (!econ.has(p, cost)) {
+                    p.sendMessage(color("&c[РТП] Недостаточно средств! Телепортация к игроку стоит &e250,000$&c."));
+                    return;
+                }
+                List<Player> candidates = new ArrayList<>();
+                for (Player online : targetWorld.getPlayers()) {
+                    if (!online.equals(p) && online.getGameMode() == GameMode.SURVIVAL) {
+                        candidates.add(online);
+                    }
+                }
+                if (candidates.isEmpty()) {
+                    p.sendMessage(color("&c[РТП] В мире выживания сейчас нет подходящих игроков!"));
+                    return;
+                }
+                Player target = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+                int minOff = getConfig().getInt("rtp.player.min-offset", 30);
+                int maxOff = getConfig().getInt("rtp.player.max-offset", 80);
+                Location safe = findSafeLocation(targetWorld, target.getLocation().getBlockX(), target.getLocation().getBlockZ(), minOff, maxOff);
+                if (safe == null) {
+                    p.sendMessage(color("&c[РТП] Не удалось подобрать безопасную точку рядом с игроком, деньги не списаны."));
+                    return;
+                }
+                econ.withdrawPlayer(p, cost);
+                p.teleport(safe);
+                rtpCooldown.put(p.getUniqueId(), now + cd * 1000L);
+                p.sendMessage(color("&6[РТП] &fВы телепортированы рядом с игроком за &e250,000$&f: &e" + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ()));
+            }
+            default -> openRtpMenu(p);
+        }
     }
 
     private Location findSafeLocation(World world, int centerX, int centerZ, int minRadius, int maxRadius) {
