@@ -1,0 +1,11 @@
+name: NosmiRtpAfk
+version: 1.0
+main: ru.nosmiworld.rtpafk.NosmiRtpAfk
+api-version: '1.21'
+depend: [Vault]
+commands:
+  afkbassein:
+    description: Управление АФК-бассейном
+    permission: nosmi.afkbassein.admin
+  rtp:
+    description: Случайная телепортация
