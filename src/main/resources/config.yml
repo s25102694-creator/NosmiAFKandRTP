@@ -1,0 +1,16 @@
+rtp:
+  world: "world"
+  cooldown-seconds: 15
+  near:
+    max-radius: 1000
+  far:
+    max-radius: 3500
+    cost: 250000.0
+  player:
+    cost: 250000.0
+    min-offset: 30
+    max-offset: 80
+afk:
+  min-reward: 20
+  max-reward: 100
+  command: "nosmiki дать %player% %amount%"
